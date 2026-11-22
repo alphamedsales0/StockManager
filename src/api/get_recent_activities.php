@@ -71,25 +71,30 @@ if (empty($_SESSION['user_id'])) {
     echo json_encode([
         'success' => false,
         'error' => 'Non authentifié',
-        'debug' => [
-            'session_id' => session_id(),
-            'session_name' => session_name(),
-            'session_keys' => array_keys($_SESSION),
-            'host' => $host,
-            'origin' => $origin_check,
-            'cookie' => $_COOKIE,
-        ]
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 $userId = (int)$_SESSION['user_id'];
-$userRole = $_SESSION['user_role'] ?? '';
 
-const ALLOWED_ROLES = ['Admin', 'Office', 'Technician'];
+// Lecture robuste du rôle (plusieurs clés possibles)
+$userRole = $_SESSION['user_role']
+    ?? $_SESSION['role']
+    ?? $_SESSION['userRole']
+    ?? ($_SESSION['user']['role'] ?? '')
+    ?? '';
+$userRole = strtolower(trim((string)$userRole));
+
+const ALLOWED_ROLES = ['admin', 'office', 'technician'];
+
 if (!in_array($userRole, ALLOWED_ROLES, true)) {
+    error_log("Activities 403 - role recu: " . var_export($userRole, true)
+        . " | session keys: " . implode(',', array_keys($_SESSION)));
     http_response_code(403);
-    echo json_encode(['success' => false, 'error' => 'Rôle non autorisé']);
+    echo json_encode([
+        'success' => false,
+        'error' => 'Rôle non autorisé',
+    ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

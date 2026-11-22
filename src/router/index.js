@@ -27,6 +27,27 @@ const routes = [
   },
 
   {
+    path: '/notifications',
+    name: 'Notifications',
+    component: () => import('../views/NotificationsView.vue'),
+    meta: { requiresAuth: true },
+  },
+
+  {
+    path: '/messages',
+    name: 'Messages',
+    component: () => import('../views/MessagesView.vue'),
+    meta: { requiresAuth: true },
+  },
+
+  {
+    path: '/message/:id',
+    name: 'MessageDetail',
+    component: () => import('../views/MessageDetailView.vue'),
+    meta: { requiresAuth: true },
+  },
+
+  {
     path: '/password-reset',
     name: 'PasswordReset',
     component: () => import('@/pages/PasswordResetPage.vue'),

@@ -343,11 +343,23 @@ const markAllAsRead = async (type) => {
 }
 
 // ── Navigation ───────────────────────────────────────────────────
-const goTo = (route) => {
-  router.push(route)
-  menuMsg.value = false
-  menuNotif.value = false
-  menuAccount.value = false
+const goTo = async (route) => {
+  try {
+    await router.push(route)
+  } catch (err) {
+    // Route existiert nicht oder Navigation abgebrochen
+    if (err?.name !== 'NavigationDuplicated') {
+      console.error('[goTo] Navigation fehlgeschlagen:', route, err)
+      notificationStore.showError(
+        'Navigation fehlgeschlagen',
+        `Route "${route}" existiert nicht.`,
+      )
+    }
+  } finally {
+    menuMsg.value = false
+    menuNotif.value = false
+    menuAccount.value = false
+  }
 }
 
 // ── Detail öffnen ────────────────────────────────────────────────

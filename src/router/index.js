@@ -27,6 +27,13 @@ const routes = [
   },
 
   {
+    path: '/submissions/:ref',
+    name: 'SubmissionDetail',
+    component: () => import('../views/SubmissionDetailView.vue'),
+    meta: { requiresAuth: true },
+  },
+
+  {
     path: '/notifications',
     name: 'Notifications',
     component: () => import('../views/NotificationsView.vue'),

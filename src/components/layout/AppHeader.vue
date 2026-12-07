@@ -26,7 +26,6 @@
 
     <div class="d-flex align-center ga-2">
       <!-- Nachrichten-Dropdown -->
-        
       <AppBarDropdown
         v-model="menuMsg"
         :unread-count="unreadMessages"
@@ -41,7 +40,6 @@
         @item-click="openMessageDetail"
         @action-click="goTo('/messages')"
       >
-        <!-- ✅ Flacher Slot, direktes Kind der Komponente -->
         <template #prepend="{ item: msg }">
           <v-avatar
             size="36"
@@ -99,14 +97,13 @@
             </div>
             <span class="text-caption text-medium-emphasis">{{ n.message }}</span>
             <span class="text-caption text-grey">{{ n.formatted_date }}</span>
-            <a
+            <!-- ✅ Span au lieu de <a> : le clic est géré par le parent (v-list-item) -->
+            <span
               v-if="n.link"
-              :href="n.link"
-              @click.stop
               class="text-caption text-primary"
             >
-              Details
-            </a>
+              Details →
+            </span>
           </div>
         </template>
       </AppBarDropdown>
@@ -180,7 +177,13 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onUnmounted,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '../../stores/uiStore'
 import { useAuthStore } from '../../stores/auth'
@@ -313,8 +316,6 @@ const markAllAsRead = async (type) => {
 
   // Optimistisches Update
   unread.forEach((i) => (i.is_read = 1))
-  const prevCount =
-    type === 'message' ? unreadMessages.value : unreadNotifications.value
   if (type === 'message') unreadMessages.value = 0
   else unreadNotifications.value = 0
 
@@ -337,9 +338,6 @@ const markAllAsRead = async (type) => {
       ),
     )
   }
-
-  // Bei totalem Fehler zurücksetzen (hier vereinfacht)
-  if (!unread.length && prevCount === 0) return
 }
 
 // ── Navigation ───────────────────────────────────────────────────
@@ -347,7 +345,6 @@ const goTo = async (route) => {
   try {
     await router.push(route)
   } catch (err) {
-    // Route existiert nicht oder Navigation abgebrochen
     if (err?.name !== 'NavigationDuplicated') {
       console.error('[goTo] Navigation fehlgeschlagen:', route, err)
       notificationStore.showError(
@@ -365,17 +362,49 @@ const goTo = async (route) => {
 // ── Detail öffnen ────────────────────────────────────────────────
 const openMessageDetail = (msg) => {
   if (!msg.is_read) markAsRead('message', msg.id)
-  router.push(`/message/${msg.id}`)
+  router.push(`/message/${msg.id}`).catch((err) => {
+    console.error('[openMessageDetail] Navigation échouée:', err)
+    notificationStore.showError(
+      'Navigation fehlgeschlagen',
+      `Nachricht ${msg.id} konnte nicht geöffnet werden.`,
+    )
+  })
   menuMsg.value = false
 }
 
 const openNotificationDetail = (n) => {
+  // Log debug (à retirer en production)
+  console.log('[openNotificationDetail] notification =', n)
+
   if (!n.is_read) markAsRead('notification', n.id)
+
   if (n.link) {
-    router.push(n.link)
+    // Normaliser le lien : supporte les URLs absolues et les routes internes
+    const target = String(n.link).trim()
+    if (/^https?:\/\//i.test(target)) {
+      // Lien externe → ouvre un nouvel onglet
+      window.open(target, '_blank', 'noopener')
+    } else {
+      // Route interne → router.push avec catch
+      router
+        .push(target)
+        .catch((err) => {
+          if (err?.name === 'NavigationDuplicated') return
+          console.error('[openNotificationDetail] router.push échoué:', {
+            link: target,
+            err,
+          })
+          notificationStore.showError(
+            'Navigation fehlgeschlagen',
+            `Route "${target}" existiert nicht.`,
+          )
+        })
+    }
   } else {
+    // Pas de lien → affiche le message complet
     notificationStore.showInfo('Benachrichtigung', n.message)
   }
+
   menuNotif.value = false
 }
 
@@ -394,36 +423,61 @@ const handleLogout = async () => {
 }
 
 // ── Lifecycle & Reaktivität ──────────────────────────────────────
+let pollInterval = null
+
+const POLL_INTERVAL_VISIBLE = 10_000 // 10s quand l'onglet est visible
+const POLL_INTERVAL_HIDDEN = 60_000 // 60s quand l'onglet est en arrière-plan
+
+const tick = () => {
+  if (!authStore.isLoggedIn) return
+  if (document.visibilityState === 'visible') {
+    loadData()
+  }
+}
+
+const startPolling = (ms) => {
+  if (pollInterval) clearInterval(pollInterval)
+  pollInterval = setInterval(tick, ms)
+}
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    loadData() // refresh immédiat au retour
+    startPolling(POLL_INTERVAL_VISIBLE)
+  } else {
+    startPolling(POLL_INTERVAL_HIDDEN)
+  }
+}
+
 watch(
   () => authStore.isLoggedIn,
   (loggedIn) => {
     if (loggedIn) {
       loadData()
+      startPolling(POLL_INTERVAL_VISIBLE)
     } else {
       messages.value = []
       notifications.value = []
       unreadMessages.value = 0
       unreadNotifications.value = 0
+      if (pollInterval) {
+        clearInterval(pollInterval)
+        pollInterval = null
+      }
     }
   },
   { immediate: true },
 )
 
-// Optional: Polling alle 60 Sekunden für Live-Updates
-let pollInterval = null
 onMounted(() => {
-  if (authStore.isLoggedIn) {
-    pollInterval = setInterval(loadData, 60_000)
-  }
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
-// Cleanup (in `<script setup>` via `onUnmounted` ergänzen)
-import { onUnmounted } from 'vue'
 onUnmounted(() => {
   if (pollInterval) clearInterval(pollInterval)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
-// Expose für externe Aktualisierung
 defineExpose({ loadData })
 </script>
 
@@ -438,6 +492,7 @@ defineExpose({ loadData })
   max-width: 320px;
   transition: max-width 0.2s ease;
 }
+
 .search-field:focus-within {
   max-width: 400px;
 }
@@ -461,6 +516,7 @@ defineExpose({ loadData })
   cursor: pointer;
   transition: background 0.15s ease;
 }
+
 .message-item:hover,
 .notification-item:hover {
   background-color: rgba(0, 0, 0, 0.04);
@@ -487,6 +543,7 @@ defineExpose({ loadData })
   background-color: rgba(33, 150, 243, 0.06);
   border-left: 3px solid rgb(var(--v-theme-primary));
 }
+
 .unread-item:hover {
   background-color: rgba(33, 150, 243, 0.12);
 }
@@ -500,13 +557,16 @@ defineExpose({ loadData })
 .dropdown-scroll::-webkit-scrollbar {
   width: 4px;
 }
+
 .dropdown-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .dropdown-scroll::-webkit-scrollbar-thumb {
   background: #ccc;
   border-radius: 4px;
 }
+
 .dropdown-scroll::-webkit-scrollbar-thumb:hover {
   background: #aaa;
 }

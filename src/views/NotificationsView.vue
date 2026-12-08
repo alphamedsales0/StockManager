@@ -161,7 +161,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { useNotificationStore } from '../stores/notifications'
@@ -210,7 +210,11 @@ const getTypeColor = (t) => TYPE_COLORS[t] ?? 'grey'
 const loadNotifications = async () => {
   loading.value = true
   try {
-    const params = { page: page.value, limit: limit.value }
+    // ✅ Envoie TOUS les paramètres attendus par le backend
+    const params = {
+      page: page.value,
+      limit: limit.value, // 20, pas 'all'
+    }
     if (filter.value === 'unread') params.filter = 'unread'
     if (typeFilter.value) params.type = typeFilter.value
     if (search.value?.trim()) params.search = search.value.trim()
@@ -225,14 +229,20 @@ const loadNotifications = async () => {
       unreadCount.value = data.unreadCount
       total.value = data.total
     } else {
-      notificationStore.showError('Fehler', data.message || 'Laden fehlgeschlagen')
+      notificationStore.showError(
+        'Fehler',
+        data.message || 'Laden fehlgeschlagen',
+      )
     }
   } catch (err) {
-    console.error(err)
+    console.error('[loadNotifications] error:', err)
     if (err.response?.status === 401) {
       router.push('/login')
     } else {
-      notificationStore.showError('Netzwerkfehler', 'Benachrichtigungen konnten nicht geladen werden.')
+      notificationStore.showError(
+        'Netzwerkfehler',
+        'Benachrichtigungen konnten nicht geladen werden.',
+      )
     }
   } finally {
     loading.value = false
@@ -242,11 +252,18 @@ const loadNotifications = async () => {
 // ── Als gelesen markieren (einzeln) ──────────────────────────────
 const markRead = async (n) => {
   if (n.is_read) return
+  // Optimistic update
   n.is_read = 1
   unreadCount.value = Math.max(0, unreadCount.value - 1)
+
   try {
-    await axios.post('/api/mark_read.php', { type: 'notification', id: n.id }, { withCredentials: true })
+    await axios.post(
+      '/api/mark_read.php',
+      { type: 'notification', id: n.id },
+      { withCredentials: true },
+    )
   } catch {
+    // Rollback
     n.is_read = 0
     unreadCount.value++
   }
@@ -256,9 +273,12 @@ const markRead = async (n) => {
 const markAllRead = async () => {
   if (unreadCount.value === 0) return
   markingAll.value = true
+
   const ids = notifications.value.filter((n) => !n.is_read).map((n) => n.id)
+  const prevUnread = unreadCount.value
+
+  // Optimistic update
   notifications.value.forEach((n) => (n.is_read = 1))
-  const prev = unreadCount.value
   unreadCount.value = 0
 
   try {
@@ -267,25 +287,37 @@ const markAllRead = async () => {
       { type: 'notification', ids },
       { withCredentials: true },
     )
-    notificationStore.showSuccess('Erledigt', 'Alle Benachrichtigungen als gelesen markiert.')
+    notificationStore.showSuccess(
+      'Erledigt',
+      'Alle Benachrichtigungen als gelesen markiert.',
+    )
   } catch {
+    // Rollback
     notifications.value.forEach((n) => {
       if (ids.includes(n.id)) n.is_read = 0
     })
-    unreadCount.value = prev
+    unreadCount.value = prevUnread
     notificationStore.showError('Fehler', 'Aktion fehlgeschlagen.')
   } finally {
     markingAll.value = false
   }
 }
 
-notificationStore.refreshBadges?.()
-
 // ── Öffnen ───────────────────────────────────────────────────────
 const openNotification = async (n) => {
   if (!n.is_read) await markRead(n)
   if (n.link) {
-    router.push(n.link)
+    router.push(n.link).catch((err) => {
+      if (err?.name === 'NavigationDuplicated') return
+      console.error('[openNotification] push échoué:', {
+        link: n.link,
+        err,
+      })
+      notificationStore.showError(
+        'Navigation fehlgeschlagen',
+        `Route "${n.link}" existiert nicht.`,
+      )
+    })
   } else {
     notificationStore.showInfo(n.title, n.message)
   }
@@ -298,7 +330,21 @@ const applyFilters = () => {
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────
-onMounted(loadNotifications)
+// Refresh au retour sur l'onglet (cohérent avec AppBar)
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    loadNotifications()
+  }
+}
+
+onMounted(() => {
+  loadNotifications()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
 </script>
 
 <style scoped>

@@ -258,8 +258,14 @@ const loadData = async () => {
   loading.value = true
 
   const [notifResult, msgResult] = await Promise.allSettled([
-    axios.get('/api/get_notifications.php', { withCredentials: true }),
-    axios.get('/api/get_messages.php', { withCredentials: true }),
+    axios.get('/api/get_notifications.php', {
+      params: { limit: 3 },
+      withCredentials: true,
+    }),
+    axios.get('/api/get_messages.php', {
+      params: { limit: 3 },
+      withCredentials: true,
+    }),
   ])
 
   if (notifResult.status === 'fulfilled' && notifResult.value.data.success) {

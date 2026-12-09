@@ -267,25 +267,34 @@ const guardWrite = () => {
 const customerFields = computed(() => {
   if (!ticket.value) return []
   const c = ticket.value.customer || {}
-  if (ticket.value.source === 'angebot') {
-    return [
-      { label: 'Vorname', value: c.firstname || '-', icon: 'mdi-account' },
-      { label: 'Nachname', value: c.lastname || '-', icon: 'mdi-card-account-details' },
-      { label: 'Firma', value: c.company || '-', icon: 'mdi-domain' },
-      { label: 'E-Mail', value: c.email || '-', icon: 'mdi-email' },
-      { label: 'Telefon', value: c.phone || '-', icon: 'mdi-phone' }
-    ]
-  } else {
-    return [
-      { label: 'Anrede', value: c.anrede || '-', icon: 'mdi-account' },
-      { label: 'Name', value: `${c.firstname || ''} ${c.lastname || ''}`.trim() || '-', icon: 'mdi-card-account-details' },
-      { label: 'Firma', value: c.company || '-', icon: 'mdi-domain' },
-      { label: 'E-Mail', value: c.email || '-', icon: 'mdi-email' },
-      { label: 'Telefon', value: c.phone || '-', icon: 'mdi-phone' },
-      { label: 'Adresse', value: `${c.address || ''} ${c.hausnummer || ''}`.trim() || '-', icon: 'mdi-home' },
-      { label: 'Ort', value: `${c.plz || ''} ${c.ort || ''}`.trim() || '-', icon: 'mdi-map-marker' }
-    ]
+  const fields = []
+
+  // Helper : ajoute un champ seulement si la valeur existe
+  const push = (label, value, icon) => {
+    if (value !== null && value !== undefined && String(value).trim() !== '' && String(value).trim() !== '-') {
+      fields.push({ label, value: String(value).trim(), icon })
+    }
   }
+
+  if (ticket.value.source === 'angebot') {
+    push('Vorname', c.firstname, 'mdi-account')
+    push('Nachname', c.lastname, 'mdi-card-account-details')
+    push('Firma', c.company, 'mdi-domain')
+    push('Kundennummer', c.kundennummer, 'mdi-identifier')
+    push('E-Mail', c.email, 'mdi-email')
+    push('Telefon', c.phone, 'mdi-phone')
+  } else {
+    push('Anrede', c.anrede, 'mdi-account')
+    push('Name', `${c.firstname || ''} ${c.lastname || ''}`.trim(), 'mdi-card-account-details')
+    push('Firma', c.company, 'mdi-domain')
+    push('Kundennummer', c.kundennummer, 'mdi-identifier')
+    push('E-Mail', c.email, 'mdi-email')
+    push('Telefon', c.phone, 'mdi-phone')
+    push('Adresse', `${c.address || ''} ${c.hausnummer || ''}`.trim(), 'mdi-home')
+    push('Ort', `${c.plz || ''} ${c.ort || ''}`.trim(), 'mdi-map-marker')
+  }
+
+  return fields.length ? fields : [{ label: 'Kundendaten', value: '-', icon: 'mdi-account-off' }]
 })
 
 const entryDateFormatted = computed(() => {

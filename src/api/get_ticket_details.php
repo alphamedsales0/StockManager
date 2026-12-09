@@ -17,6 +17,21 @@ if (!isset($pdo) || $pdo === null) {
     exit;
 }
 
+// ------------------------------------------------------------
+// Détecte si une valeur est un Kundennummer (et non un nom)
+//   "K20260916-9266", "K12345", "k-999", "20260916-9266",
+//   "12345", "2026-09-16" → OUI
+//   "Müller GmbH", "Ernest Tansane" → NON
+// ------------------------------------------------------------
+function isKundennummer($value) {
+    if ($value === null) return false;
+    $v = trim($value);
+    if ($v === '') return false;
+    if (preg_match('/^[Kk][0-9\-\.]+$/', $v)) return true;
+    if (preg_match('/^[0-9\-\.]+$/', $v))     return true;
+    return false;
+}
+
 try {
     $id     = isset($_GET['id']) ? (int)$_GET['id'] : null;
     $ref    = isset($_GET['ref']) ? trim($_GET['ref']) : null;
@@ -41,9 +56,55 @@ try {
     if ($row) {
         $customer = json_decode($row['customer_data'], true) ?: [];
         $formData = json_decode($row['form_data'], true) ?: [];
+
+        // ---- Résolution company / kundennummer ----
+        $companyRaw  = $customer['company'] ?? null;
+        $company     = null;
+        $kundennummer = null;
+
+        if ($companyRaw !== null && trim($companyRaw) !== '') {
+            if (isKundennummer($companyRaw)) {
+                $kundennummer = trim($companyRaw);
+            } else {
+                $company = trim($companyRaw);
+            }
+        }
+
+        // Si company manque OU si c'est un numéro, tenter de récupérer la vraie firma
+        // depuis kunden_gewerbedaten via kundennummer
+        $kundennummerLookup = $kundennummer ?: (isset($row['kundennummer']) ? trim($row['kundennummer']) : null);
+
+        if ($kundennummerLookup && (empty($company) || isKundennummer($company))) {
+            try {
+                $kStmt = $pdo->prepare("
+                    SELECT kg.firma
+                    FROM kunden k
+                    LEFT JOIN kunden_gewerbedaten kg ON kg.kunde_id = k.id
+                    WHERE LOWER(TRIM(k.kundennummer)) = LOWER(TRIM(:kn))
+                    LIMIT 1
+                ");
+                $kStmt->execute([':kn' => $kundennummerLookup]);
+                $kRow = $kStmt->fetch(PDO::FETCH_ASSOC);
+                if ($kRow && !empty($kRow['firma']) && !isKundennummer($kRow['firma'])) {
+                    $company = trim($kRow['firma']);
+                }
+            } catch (Exception $e) {
+                // ignore lookup errors
+            }
+        }
+
+        // Si toujours pas de kundennummer mais la ligne en a un, l'exposer
+        if (!$kundennummer && !empty($row['kundennummer'])) {
+            $kundennummer = trim($row['kundennummer']);
+        }
+
+        // On réinjecte dans customer pour que le front puisse les afficher séparément
+        $customer['company']      = $company;        // null si c'était un numéro
+        $customer['kundennummer'] = $kundennummer;   // null si c'était une vraie firma
+
         $ticket = [
             'id'               => (int)$row['id'],
-            'source'           => 'form', // explizit setzen
+            'source'           => 'form',
             'reference_number' => $row['reference_number'],
             'created_at'       => $row['submission_date'],
             'updated_at'       => $row['updated_at'] ?? $row['submission_date'],
@@ -70,17 +131,31 @@ try {
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if ($row) {
+            // ---- Résolution company / kundennummer ----
+            $companyRaw   = $row['company'] ?? null;
+            $company      = null;
+            $kundennummer = null;
+
+            if ($companyRaw !== null && trim($companyRaw) !== '') {
+                if (isKundennummer($companyRaw)) {
+                    $kundennummer = trim($companyRaw);
+                } else {
+                    $company = trim($companyRaw);
+                }
+            }
+
             $customer = [
-                'firstname' => $row['firstname'],
-                'lastname'  => $row['lastname'],
-                'company'   => $row['company'],
-                'email'     => $row['email'],
-                'phone'     => $row['phone'],
+                'firstname'    => $row['firstname'],
+                'lastname'     => $row['lastname'],
+                'company'      => $company,        // null si c'était un numéro
+                'kundennummer' => $kundennummer,   // null si c'était une vraie firma
+                'email'        => $row['email'],
+                'phone'        => $row['phone'],
             ];
             $formData = [
                 'firstname'        => $row['firstname'],
                 'lastname'         => $row['lastname'],
-                'company'          => $row['company'],
+                'company'          => $company,
                 'email'            => $row['email'],
                 'phone'            => $row['phone'],
                 'desired_date'     => $row['desired_date'] ?? null,
